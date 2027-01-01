@@ -1,49 +1,217 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import MicButton from "./MicButton";
+
+type Msg = { role: "user" | "assistant"; text: string };
+type Chat = { id: string; title: string; messages: Msg[] };
+
+function makeChat(): Chat {
+  return { id: Date.now().toString(), title: "नई चैट", messages: [] };
+}
+let speakId = 0;
+
+function speak(text: string, onEnd?: () => void) {
+  if (typeof window === "undefined" || !window.speechSynthesis) return;
+  const myId = ++speakId;
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const go = () => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "hi-IN";
+    const v = synth
+      .getVoices()
+      .find((x) => x.name.includes("मधुर") || x.name.includes("Madhur"));
+    if (v) u.voice = v;
+    u.onend = () => {
+      if (myId === speakId) onEnd?.();
+    };
+    console.log("speak चला:", v ? v.name : "कोई आवाज़ नहीं मिली");
+    synth.speak(u);
+  };
+  if (synth.getVoices().length) go();
+  else
+    synth.onvoiceschanged = () => {
+      synth.onvoiceschanged = null;
+      go();
+    };
+}
+function stopSpeaking() {
+  speakId++;
+  if (typeof window !== "undefined") window.speechSynthesis.cancel();
+}
+
 export default function Home() {
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [micTick, setMicTick] = useState(0);
+  const [currentId, setCurrentId] = useState("");
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    const saved = localStorage.getItem("chats");
+    const list: Chat[] = saved ? JSON.parse(saved) : [];
+    if (list.length) {
+      setChats(list);
+      setCurrentId(list[0].id);
+    } else {
+      const c = makeChat();
+      setChats([c]);
+      setCurrentId(c.id);
+    }
+    setReady(true);
+  }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  useEffect(() => {
+    if (ready) localStorage.setItem("chats", JSON.stringify(chats));
+  }, [chats, ready]);
+
+  const messages = chats.find((c) => c.id === currentId)?.messages ?? [];
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, loading]);
+
+  function addMessage(id: string, msg: Msg) {
+    setChats((cs) =>
+      cs.map((c) =>
+        c.id !== id
+          ? c
+          : {
+              ...c,
+              title:
+                c.title === "नई चैट" && msg.role === "user"
+                  ? msg.text.slice(0, 25)
+                  : c.title,
+              messages: [...c.messages, msg],
+            },
+      ),
+    );
+  }
+
+  function newChat() {
+    const c = makeChat();
+    setChats((cs) => [c, ...cs]);
+    setCurrentId(c.id);
+  }
+
+  function clearChat() {
+    if (!messages.length) return;
+    if (!window.confirm("सर, इस चैट के सारे मैसेज मिटा दूँ?")) return;
+    setChats((cs) =>
+      cs.map((c) =>
+        c.id === currentId ? { ...c, title: "नई चैट", messages: [] } : c,
+      ),
+    );
+  }
+
+  async function send(voiceText?: string) {
+    const text = (voiceText ?? input).trim();
+    if (!text || loading || !currentId) return;
+    const id = currentId;
+    const history = messages;
+    setInput("");
+    addMessage(id, { role: "user", text });
+    setLoading(true);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, history }),
+      });
+      const data = await res.json();
+      const reply = data.reply || data.error || "कोई जवाब नहीं मिला";
+      addMessage(id, { role: "assistant", text: reply });
+      speak(reply, () => setMicTick((n) => n + 1));
+    } catch {
+      addMessage(id, { role: "assistant", text: "कनेक्शन में समस्या आई" });
+    }
+    setLoading(false);
+  }
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      {/* Header */}
-      <header className="border-b border-slate-800 p-5">
-        <h1 className="text-2xl font-bold text-blue-400">AI Desk</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Your Personal AI Workspace
-        </p>
-      </header>
+    <div className="flex min-h-screen bg-slate-950 text-white">
+      <aside className="w-56 border-r border-slate-800 p-3">
+        <button
+          onClick={newChat}
+          className="mb-3 w-full rounded bg-blue-500 p-2"
+        >
+          + नई चैट
+        </button>
+        {chats.map((c) => (
+          <button
+            key={c.id}
+            onClick={() => setCurrentId(c.id)}
+            className={`mb-1 block w-full truncate rounded p-2 text-left text-sm ${
+              c.id === currentId ? "bg-slate-700" : "hover:bg-slate-800"
+            }`}
+          >
+            {c.title}
+          </button>
+        ))}
+      </aside>
 
-      {/* Main Dashboard */}
-      <main className="mx-auto max-w-6xl p-6">
-        <h2 className="mb-2 text-3xl font-bold">Welcome to AI Desk</h2>
+      <main className="flex flex-1 flex-col">
+        <header className="flex items-center justify-between border-b border-slate-800 p-5">
+          <div>
+            <h1 className="text-2xl font-bold text-blue-400">AI Desk</h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Your Personal AI Workspace
+            </p>
+          </div>
+          <button
+            onClick={clearChat}
+            className="rounded border border-slate-600 px-3 py-2 text-sm hover:bg-slate-800"
+          >
+            Clear Chat
+          </button>
+        </header>
 
-        <p className="mb-8 text-slate-400">
-          Manage your AI tools from one place.
-        </p>
-
-        {/* Dashboard Cards */}
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ["AI Agents", "0"],
-            ["AI Builder", "Ready"],
-            ["Automations", "0"],
-            ["AI Chats", "0"],
-          ].map(([name, value]) => (
+        <div className="flex-1 space-y-3 overflow-y-auto p-5">
+          {messages.length === 0 && !loading && (
+            <p className="text-slate-500">नमस्ते सर, मैं राज हूँ। कुछ पूछिए।</p>
+          )}
+          {messages.map((m, i) => (
             <div
-              key={name}
-              className="rounded-xl border border-slate-700 bg-slate-900 p-6"
+              key={i}
+              className={m.role === "user" ? "text-right" : "text-left"}
             >
-              <h3 className="text-lg font-semibold text-blue-400">{name}</h3>
-
-              <p className="mt-4 text-3xl font-bold">{value}</p>
+              <span
+                className={`inline-block max-w-[80%] whitespace-pre-wrap rounded-lg p-3 ${
+                  m.role === "user" ? "bg-blue-600" : "bg-slate-800"
+                }`}
+              >
+                {m.text}
+              </span>
             </div>
           ))}
+          {loading && <p className="text-slate-400">Raj सोच रहा है...</p>}
+          <div ref={bottomRef} />
         </div>
 
-        {/* Workspace */}
-        <section className="mt-10 rounded-xl border border-slate-700 bg-slate-900 p-6">
-          <h2 className="text-xl font-bold">My AI Workspace</h2>
-
-          <p className="mt-3 text-slate-400">
-            Your personal AI assistant platform is ready for development.
-          </p>
-        </section>
+        <div className="flex gap-2 border-t border-slate-800 p-4">
+          <MicButton onText={(t) => send(t)} autoStart={micTick} />
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && send()}
+            placeholder="अपना सवाल लिखिए..."
+            className="flex-1 rounded bg-slate-900 p-3 outline-none"
+          />
+          <button
+            onClick={() => send()}
+            disabled={loading}
+            className="rounded bg-blue-500 px-5 disabled:opacity-50"
+          >
+            {loading ? "..." : "Send"}
+          </button>
+          <button onClick={stopSpeaking} className="rounded bg-slate-700 px-4">
+            ⏹
+          </button>
+        </div>
       </main>
     </div>
   );
