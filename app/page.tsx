@@ -41,6 +41,7 @@ function stopSpeaking() {
 }
 
 export default function Home() {
+  const pendingRef = useRef<{ fact: string; category: string } | null>(null);
   const [chats, setChats] = useState<Chat[]>([]);
   const [micTick, setMicTick] = useState(0);
   const [currentId, setCurrentId] = useState("");
@@ -165,6 +166,26 @@ export default function Home() {
     const history = messages;
     setInput("");
     addMessage(id, { role: "user", text });
+    const pending = pendingRef.current;
+    if (pending) {
+      const yes = /^(हाँ|हां|हा|जी|ओके|ठीक|सेव|yes|ok)/i.test(text);
+      const no = /^(नहीं|नही|ना|मत|no)/i.test(text);
+      pendingRef.current = null;
+      if (yes || no) {
+        let msg = "ठीक है सर, नहीं रखा।";
+        if (yes) {
+          const r = await fetch("/api/memories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pending),
+          });
+          msg = r.ok ? "ठीक है सर, याद रख लिया।" : "सर, बात सेव नहीं हुई।";
+        }
+        addMessage(id, { role: "assistant", text: msg });
+        speak(msg, () => setMicTick((n) => n + 1));
+        return;
+      }
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/chat", {
@@ -179,19 +200,16 @@ export default function Home() {
       addMessage(id, { role: "assistant", text: reply });
 
       if (found) {
-        const fact = found[1].trim();
-        const category = found[2].trim();
-        if (window.confirm("सर, यह बात याद रख लूँ?\n\n" + fact)) {
-          const r = await fetch("/api/memories", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fact, category }),
-          });
-          if (!r.ok) window.alert("सर, बात सेव नहीं हुई।");
-        }
+        pendingRef.current = {
+          fact: found[1].trim(),
+          category: found[2].trim(),
+        };
       }
 
-      speak(reply, () => setMicTick((n) => n + 1));
+      speak(
+        found ? reply + " सर, यह बात याद रख लूँ? " + found[1].trim() : reply,
+        () => setMicTick((n) => n + 1),
+      );
     } catch {
       addMessage(id, { role: "assistant", text: "कनेक्शन में समस्या आई" });
     }

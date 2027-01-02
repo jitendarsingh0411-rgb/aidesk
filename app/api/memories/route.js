@@ -12,6 +12,12 @@ export async function GET() {
 export async function POST(req) {
   const { fact, category } = await req.json();
   if (!fact) return Response.json({ error: "fact missing" }, { status: 400 });
+  const { data: old } = await supabase
+    .from("memories")
+    .select("id")
+    .eq("fact", fact)
+    .limit(1);
+  if (old?.length) return Response.json({ ok: true, duplicate: true });
   const { error } = await supabase
     .from("memories")
     .insert({ fact, category: category || "general" });
