@@ -1,3 +1,5 @@
+import { supabase } from "../../lib/supabase";
+
 export async function POST(request) {
   try {
     const { message, history = [] } = await request.json();
@@ -24,6 +26,17 @@ export async function POST(request) {
       now +
       " (भारत)। जिस चीज़ की ताज़ा जानकारी तुम्हारे पास नहीं है, जैसे खबर, मौसम या भाव, उस पर अंदाज़ा मत लगाओ। साफ़ कहो: सर, मुझे इसकी ताज़ा जानकारी नहीं है।";
 
+    const { data: memories, error: memoryError } = await supabase
+      .from("memories")
+      .select("fact, category")
+      .order("created_at", { ascending: true });
+    if (memoryError) console.error("Memory error:", memoryError.message);
+
+    const memoryText = memories?.length
+      ? "सर के बारे में सेव बातें:\n" +
+        memories.map((m) => "- " + m.fact).join("\n")
+      : "सर के बारे में अभी कोई बात सेव नहीं है।";
+
     const res = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/models/" +
         model +
@@ -48,6 +61,10 @@ export async function POST(request) {
                 text: "तुम्हारा नाम राज है। यूज़र को सर कहकर बुलाओ। हिंदी में, आसान भाषा में, छोटे जवाब दो। अगर यूज़र अंग्रेज़ी में पूछे तो अंग्रेज़ी में जवाब दो।",
               },
               { text: extra },
+              { text: memoryText },
+              {
+                text: "अगर सर कोई ऐसी बात बताएँ जो आगे याद रखने लायक हो, जैसे पसंद, आदत या प्रोजेक्ट की जानकारी, तो अपने जवाब के आख़िर में एक नई लाइन में ठीक इस रूप में लिखो: [[SAVE: बात | category]]। category इनमें से एक हो: preference, project, general। पासवर्ड, key या नंबर कभी सेव के लिए मत सुझाओ। बात खुद सेव मत करो, सिर्फ़ सुझाओ।",
+              },
             ],
           },
         }),

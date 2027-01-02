@@ -173,8 +173,24 @@ export default function Home() {
         body: JSON.stringify({ message: text, history }),
       });
       const data = await res.json();
-      const reply = data.reply || data.error || "कोई जवाब नहीं मिला";
+      const raw: string = data.reply || data.error || "कोई जवाब नहीं मिला";
+      const found = raw.match(/\[\[SAVE:([^|\]]+)\|([^\]]+)\]\]/);
+      const reply = raw.replace(/\[\[SAVE:[^\]]*\]\]/g, "").trim() || "जी सर।";
       addMessage(id, { role: "assistant", text: reply });
+
+      if (found) {
+        const fact = found[1].trim();
+        const category = found[2].trim();
+        if (window.confirm("सर, यह बात याद रख लूँ?\n\n" + fact)) {
+          const r = await fetch("/api/memories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fact, category }),
+          });
+          if (!r.ok) window.alert("सर, बात सेव नहीं हुई।");
+        }
+      }
+
       speak(reply, () => setMicTick((n) => n + 1));
     } catch {
       addMessage(id, { role: "assistant", text: "कनेक्शन में समस्या आई" });
