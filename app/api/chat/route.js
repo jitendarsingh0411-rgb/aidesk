@@ -34,7 +34,7 @@ export async function POST(request) {
 
     const memoryText = memories?.length
       ? "सर के बारे में सेव बातें:\n" +
-        memories.map((m) => "- " + m.fact).join("\n")
+        memories.map((m) => "- [" + m.category + "] " + m.fact).join("\n")
       : "सर के बारे में अभी कोई बात सेव नहीं है।";
 
     const res = await fetch(
