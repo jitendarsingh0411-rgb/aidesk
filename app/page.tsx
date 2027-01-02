@@ -49,25 +49,75 @@ export default function Home() {
   const [ready, setReady] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    const saved = localStorage.getItem("chats");
-    const list: Chat[] = saved ? JSON.parse(saved) : [];
-    if (list.length) {
-      setChats(list);
-      setCurrentId(list[0].id);
-    } else {
-      const c = makeChat();
-      setChats([c]);
-      setCurrentId(c.id);
-    }
-    setReady(true);
-  }, []);
-  /* eslint-enable react-hooks/set-state-in-effect */
+  const dbIds = useRef<Record<string, number>>({});
+  const saved = useRef<Record<string, string>>({});
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const online = useRef(false);
 
   useEffect(() => {
-    if (ready) localStorage.setItem("chats", JSON.stringify(chats));
-  }, [chats, ready]);
+    async function load() {
+      const local: Chat[] = JSON.parse(localStorage.getItem("chats") || "[]");
+      let list = local;
+      try {
+        const res = await fetch("/api/chats");
+        const data = await res.json();
+        if (data.ok) {
+          online.current = true;
+          if (data.chats.length) {
+            list = data.chats.map(
+              (r: { id: number; title: string; messages: Msg[] }) => {
+                const c = {
+                  id: String(r.id),
+                  title: r.title,
+                  messages: r.messages,
+                };
+                dbIds.current[c.id] = r.id;
+                saved.current[c.id] = JSON.stringify([c.title, c.messages]);
+                return c;
+              },
+            );
+          }
+        }
+      } catch {
+        console.log("Supabase से चैट नहीं आई");
+      }
+      if (!list.length) list = [makeChat()];
+      setChats(list);
+      setCurrentId(list[0].id);
+      setReady(true);
+    }
+    load();
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    localStorage.setItem("chats", JSON.stringify(chats));
+    if (loading || !online.current) return;
+    [...chats].reverse().forEach((c) => {
+      const now = JSON.stringify([c.title, c.messages]);
+      if (saved.current[c.id] === now) return;
+      if (!c.messages.length && !dbIds.current[c.id]) return;
+      saved.current[c.id] = now;
+      queue.current = queue.current.then(async () => {
+        try {
+          const res = await fetch("/api/chats", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: dbIds.current[c.id],
+              title: c.title,
+              messages: c.messages,
+            }),
+          });
+          const data = await res.json();
+          if (data.ok) dbIds.current[c.id] = data.id;
+          else console.log("सेव नहीं हुई:", data.error);
+        } catch {
+          console.log("सेव नहीं हुई");
+        }
+      });
+    });
+  }, [chats, ready, loading]);
 
   const messages = chats.find((c) => c.id === currentId)?.messages ?? [];
 
